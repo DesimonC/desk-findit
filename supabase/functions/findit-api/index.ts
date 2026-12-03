@@ -58,7 +58,7 @@ async function save(code:string,g:any,state:any){
  fail("GAME_BUSY","Another game action is saving. Please retry.");
 }
 async function player(g:any,s:any,id:string,token:string){const p=s.players.find((x:any)=>x.playerId===id&&!x.blocked);if(!p)fail("SESSION_INVALID","This player session is no longer valid.");if(p.rejoinTokenHash&&(await hashRejoinToken(token))!==p.rejoinTokenHash)fail("SESSION_INVALID","This player session is no longer valid.");if(p.rejoinToken&&p.rejoinToken!==token)fail("SESSION_INVALID","This player session is no longer valid.");return p;}
-function gamePublic(g:any){return {gameCode:g.game_code,status:g.status,challengeCount:g.challenge_count,endedEarly:g.ended_early};}
+function gamePublic(g:any){const packId=String(g.snapshot?.packId||"CLASSIC");return {gameCode:g.game_code,status:g.status,challengeCount:g.challenge_count,endedEarly:g.ended_early,packId};}
 function playerPublic(p:any){return {playerId:p.playerId,gameCode:p.gameCode,name:p.name,isHost:p.isHost};}
 function playerListPublic(p:any){return {name:p.name,isHost:p.isHost};}
 function playerPrivate(p:any,token:string){return {...playerPublic(p),rejoinToken:token};}
@@ -163,12 +163,12 @@ async function action(a:string,d:any){
   const name=String(d.hostName||"").trim(),n=Number(d.challengeCount);
   if(!name)fail("HOST_NAME_REQUIRED","Host name is required.");
   if(!Number.isInteger(n)||n<1||n>10)fail("INVALID_CHALLENGE_COUNT","Challenge count must be from 1 to 10.");
-  const catalog=await db("findit_challenges?active=eq.true&select=challenge_id,name,description");
+  const catalog=await db("findit_challenges?active=eq.true&pack_id=eq.CLASSIC&select=challenge_id,name,description");
   if(catalog.length<n)fail("NOT_ENOUGH_CHALLENGES","There are not enough active challenges for this game.");
   let gc="",inserted=null;
-  for(let i=0;i<30&&!inserted;i++){gc=Array.from(crypto.getRandomValues(new Uint8Array(4)),x=>"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[x%32]).join("");const pid=newId("P"),token=newRejoinToken(),tokenHash=await hashRejoinToken(token);const shuffled=[...catalog].sort(()=>Math.random()-.5).slice(0,n).map((c:any,i:number)=>({...c,challengeId:c.challenge_id,challengeNumber:i+1}));const state={players:[{playerId:pid,gameCode:gc,name,isHost:true,rejoinTokenHash:tokenHash}],challenges:shuffled,entries:[],votes:[],reports:[]};try{await db("findit_games",{method:"POST",body:JSON.stringify({game_code:gc,host_player_id:pid,status:"WAITING",challenge_count:n,snapshot:state})});inserted={state,pid,token};}catch(e){if(!String(e).includes("23505"))throw e;}}
+  for(let i=0;i<30&&!inserted;i++){gc=Array.from(crypto.getRandomValues(new Uint8Array(4)),x=>"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[x%32]).join("");const pid=newId("P"),token=newRejoinToken(),tokenHash=await hashRejoinToken(token);const shuffled=[...catalog].sort(()=>Math.random()-.5).slice(0,n).map((c:any,i:number)=>({...c,challengeId:c.challenge_id,challengeNumber:i+1}));const state={packId:"CLASSIC",players:[{playerId:pid,gameCode:gc,name,isHost:true,rejoinTokenHash:tokenHash}],challenges:shuffled,entries:[],votes:[],reports:[]};try{await db("findit_games",{method:"POST",body:JSON.stringify({game_code:gc,host_player_id:pid,status:"WAITING",challenge_count:n,snapshot:state})});inserted={state,pid,token};}catch(e){if(!String(e).includes("23505"))throw e;}}
   if(!inserted)fail("CODE_GENERATION_FAILED","Could not generate a unique game code.");
-  return {game:{gameCode:gc,status:"WAITING",challengeCount:n,endedEarly:false},player:playerPrivate(inserted.state.players[0],inserted.token)};
+  return {game:{gameCode:gc,status:"WAITING",challengeCount:n,endedEarly:false,packId:"CLASSIC"},player:playerPrivate(inserted.state.players[0],inserted.token)};
  }
  const {row:g,state:s}=await load(code);
  if(a==="joinGame"){
@@ -182,6 +182,16 @@ async function action(a:string,d:any){
  const pid=String(d.playerId||""),candidate=s.players.find((p:any)=>p.playerId===pid);if(a==="getGameState"&&candidate?.blocked){const supplied=String(d.rejoinToken||"");if(candidate.rejoinTokenHash&&(await hashRejoinToken(supplied))!==candidate.rejoinTokenHash)fail("SESSION_INVALID","This player session is no longer valid.");if(candidate.rejoinToken&&candidate.rejoinToken!==supplied)fail("SESSION_INVALID","This player session is no longer valid.");return {blocked:true,notice:candidate.notice?.text||"You have been blocked from this game by the host."};}const me=await player(g,s,pid,String(d.rejoinToken||""));
  if(a==="getGameState")return {game:gamePublic(g),player:{...playerPublic(me),notice:me.notice||null},players:activePlayers(s).map(playerListPublic)};
  if(a==="acknowledgePlayerNotice") {if(me.notice&&String(d.noticeId||"")===me.notice.id){me.notice=null;await save(code,g,s);}return {acknowledged:true};}
+ if(a==="selectChallengePack"){
+  if(pid!==g.host_player_id)fail("HOST_ONLY","Only the host can choose the challenge pack.");
+  if(g.status!=="WAITING")fail("INVALID_GAME_STATE","The challenge pack can only be changed before the game starts.");
+  const packId=String(d.packId||"").trim().toUpperCase(),allowed=["CLASSIC","HALLOWEEN","CHRISTMAS","AT_WORK"];
+  if(!allowed.includes(packId))fail("INVALID_PACK","Choose Classic, Halloween, Christmas, or At Work.");
+  const catalog=await db("findit_challenges?active=eq.true&pack_id=eq."+enc(packId)+"&select=challenge_id,name,description");
+  if(catalog.length<Number(g.challenge_count))fail("PACK_NOT_READY","This pack does not have enough active challenges for this game yet.");
+  s.packId=packId;s.challenges=[...catalog].sort(()=>Math.random()-.5).slice(0,Number(g.challenge_count)).map((c:any,i:number)=>({...c,challengeId:c.challenge_id,challengeNumber:i+1}));
+  await save(code,g,s);return {packId,challengeCount:s.challenges.length};
+ }
  if(a==="startGame"){if(pid!==g.host_player_id)fail("HOST_ONLY","Only the host can start the game.");if(g.status!=="WAITING")fail("INVALID_GAME_STATE","The game cannot be started now.");g.status="PLAYING";await save(code,g,s);return {status:g.status};}
  if(a==="getChallenges"){
   if(g.status!=="PLAYING")fail("INVALID_GAME_STATE","Challenges are only available while the game is playing.");
