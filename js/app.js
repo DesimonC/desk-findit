@@ -8,7 +8,7 @@
   function startTimer(){if(run!==loadingRun)return;setTimeout(()=>{if(run!==loadingRun)return;overlay.hidden=true;content.hidden=false;},2000);}
   if(logo.complete){startTimer();}else{logo.addEventListener("load",startTimer,{once:true});logo.addEventListener("error",startTimer,{once:true});}
  }
- const state={screen:"splashScreen",session:null,game:null,localActivity:null,pollTimer:null,polling:false,pollEnabled:false};
+ const state={screen:"splashScreen",session:null,game:null,localActivity:null,pollTimer:null,polling:false,pollEnabled:false,packSaving:false};
  function showMessage(id,message,isError){const el=document.getElementById(id);if(!el)return;el.textContent=message||"";el.classList.toggle("error",!!isError);}
  function showRetryIndicator(message){const el=document.getElementById("globalMessage");if(!el)return;el.textContent=message||"Reconnecting…";el.classList.remove("error");el.classList.add("retrying");}
  function clearRetryIndicator(){const el=document.getElementById("globalMessage");if(!el)return;if(el.classList.contains("retrying")){el.textContent="";el.classList.remove("retrying");}}
