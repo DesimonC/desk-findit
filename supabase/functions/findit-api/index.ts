@@ -238,10 +238,11 @@ async function action(a:string,d:any){
   }
   if(g.status!=="VOTING")fail("INVALID_GAME_STATE","Voting is not active.");const ids=voteable(s),next=s.challenges.find((c:any)=>ids.includes(c.challengeId)&&!s.votes.some((v:any)=>v.voterPlayerId===pid&&v.challengeId===c.challengeId));
   const selfVotesUsed=s.votes.filter((v:any)=>v.voterPlayerId===pid&&v.isSelfVote).length,selfVoteLimit=Math.floor(ids.length/2);
-  if(!next)return {complete:true,selfVoteUsed:selfVotesUsed>0,selfVotesUsed,selfVoteLimit,allVotingComplete:allVoted(s),voteableChallengeCount:ids.length};
+  const players=activePlayers(s).map((p:any)=>({playerId:p.playerId,name:p.name,isHost:!!p.isHost}));
+  if(!next)return {complete:true,selfVoteUsed:selfVotesUsed>0,selfVotesUsed,selfVoteLimit,allVotingComplete:allVoted(s),voteableChallengeCount:ids.length,players};
   const opts=s.entries.filter((e:any)=>e.challengeId===next.challengeId&&e.status==="SUBMITTED").sort(()=>Math.random()-.5);
   const options=[];for(let i=0;i<opts.length;i++){const reports=(s.reports||[]).filter((r:any)=>r.entryId===opts[i].entryId);options.push({optionId:opts[i].entryId,label:"Photo "+(i+1),photoUrl:await photoUrl(opts[i].photoReference),reported:reports.length>0,reportedByMe:reports.some((r:any)=>r.reporterPlayerId===pid)});}
-  return {complete:false,selfVoteUsed:selfVotesUsed>0,selfVotesUsed,selfVoteLimit,voteableChallengeCount:ids.length,challenge:next,options};
+  return {complete:false,selfVoteUsed:selfVotesUsed>0,selfVotesUsed,selfVoteLimit,voteableChallengeCount:ids.length,challenge:next,options,players};
  }
  if(a==="reportPhoto"){
   const reason=String(d.reason||"").trim();
@@ -251,6 +252,18 @@ async function action(a:string,d:any){
   if(!entry)fail("ENTRY_NOT_FOUND","That photo is no longer available to report.");
   s.reports=s.reports||[];if(s.reports.some((r:any)=>r.entryId===entryId&&r.reporterPlayerId===pid))return {reported:true,reused:true};
   s.reports.push({reportId:newId("R"),entryId,challengeId,reporterPlayerId:pid,reportedPlayerId:entry.playerId,reason,status:"PENDING",createdAt:new Date().toISOString()});
+  await save(code,g,s);return {reported:true,reused:false};
+ }
+ if(a==="reportPlayer"){
+  const reason=String(d.reason||"").trim(),targetPlayerId=String(d.targetPlayerId||"");
+  if(!reason||reason.length>500)fail("INVALID_REPORT_REASON","Please provide a report reason between 1 and 500 characters.");
+  if(g.status!=="VOTING")fail("INVALID_GAME_STATE","Players can only be reported during voting.");
+  const target=activePlayers(s).find((p:any)=>p.playerId===targetPlayerId);
+  if(!target)fail("PLAYER_NOT_FOUND","That player is no longer in this game.");
+  if(target.playerId===pid)fail("INVALID_REPORT_TARGET","You cannot report yourself.");
+  if(target.isHost)fail("HOST_REPORT_BY_EMAIL","Please contact DesK Apps directly about a host report.");
+  s.reports=s.reports||[];if(s.reports.some((r:any)=>r.reportType==="PLAYER"&&r.reportedPlayerId===targetPlayerId&&r.reporterPlayerId===pid&&r.status==="PENDING"))return {reported:true,reused:true};
+  s.reports.push({reportId:newId("R"),reportType:"PLAYER",entryId:null,challengeId:null,reporterPlayerId:pid,reportedPlayerId:targetPlayerId,reason,status:"PENDING",createdAt:new Date().toISOString()});
   await save(code,g,s);return {reported:true,reused:false};
  }
  if(a==="castVote"){
@@ -267,18 +280,18 @@ async function action(a:string,d:any){
   if(pid!==g.host_player_id)fail("HOST_ONLY","Only the host can view voting progress.");
   if(g.status==="OVERALL_VOTING"){const round=Number(s.overallVoteRound||1),players=activePlayers(s);return {overallTieBreak:true,round,players:players.map((p:any)=>({name:p.name,isHost:p.isHost,complete:(s.overallVotes||[]).some((v:any)=>v.round===round&&v.voterPlayerId===p.playerId)})),allVotingComplete:players.length>0&&players.every((p:any)=>(s.overallVotes||[]).some((v:any)=>v.round===round&&v.voterPlayerId===p.playerId)),pendingReports:[]};}
   if(g.status!=="VOTING")fail("INVALID_GAME_STATE","Voting is not active.");const ids=voteable(s);
-  const pendingReports=[];for(const report of (s.reports||[]).filter((r:any)=>r.status==="PENDING")){const entry=s.entries.find((e:any)=>e.entryId===report.entryId);const challenge=s.challenges.find((c:any)=>c.challengeId===report.challengeId);pendingReports.push({reportId:report.reportId,entryId:report.entryId,reportedName:s.players.find((p:any)=>p.playerId===report.reportedPlayerId)?.name||"Player",challengeName:challenge?.name||"Challenge",reason:report.reason,photoUrl:entry?.photoReference?await photoUrl(entry.photoReference):""});}
+  const pendingReports=[];for(const report of (s.reports||[]).filter((r:any)=>r.status==="PENDING")){const entry=report.entryId?s.entries.find((e:any)=>e.entryId===report.entryId):null;const challenge=report.challengeId?s.challenges.find((c:any)=>c.challengeId===report.challengeId):null;pendingReports.push({reportId:report.reportId,reportType:report.reportType||"PHOTO",entryId:report.entryId,reportedName:s.players.find((p:any)=>p.playerId===report.reportedPlayerId)?.name||"Player",challengeName:challenge?.name||"Challenge",reason:report.reason,photoUrl:entry?.photoReference?await photoUrl(entry.photoReference):""});}
   return {voteableChallengeCount:ids.length,players:activePlayers(s).map((p:any)=>({name:p.name,isHost:p.isHost,complete:votingComplete(s,p.playerId)})),allVotingComplete:allVoted(s),pendingReports};
  }
  if(a==="resolvePhotoReport"){
   if(pid!==g.host_player_id)fail("HOST_ONLY","Only the host can review photo reports.");if(g.status!=="VOTING")fail("INVALID_GAME_STATE","Photo reports can only be reviewed during voting.");
   const report=s.reports?.find((r:any)=>r.reportId===String(d.reportId||"")&&r.status==="PENDING");if(!report)fail("REPORT_NOT_FOUND","This report is no longer waiting for review.");
-  const decision=String(d.decision||"").toUpperCase();if(!["REMOVE","DISMISS","WARN","BLOCK"].includes(decision))fail("INVALID_REPORT_DECISION","Choose to remove the photo, dismiss the report, warn the player, or block them from this game.");
+  const decision=String(d.decision||"").toUpperCase(),playerReport=report.reportType==="PLAYER";if(playerReport?!["DISMISS","WARN","BLOCK"].includes(decision):!["REMOVE","DISMISS","WARN","BLOCK"].includes(decision))fail("INVALID_REPORT_DECISION","That action is not available for this report.");
   const target=s.players.find((p:any)=>p.playerId===report.reportedPlayerId);if((decision==="WARN"||decision==="BLOCK")&&(!target||target.isHost))fail("HOST_CANNOT_BE_SANCTIONED","The host cannot warn or block themselves through this review action.");
   const now=new Date().toISOString(),refs:string[]=[],affectedChallenges=new Set<string>(),affectedEntries=new Set<string>();
   const removeEntry=(entry:any)=>{if(!entry||entry.status!=="SUBMITTED")return;entry.status="REMOVED";affectedEntries.add(entry.entryId);affectedChallenges.add(entry.challengeId);if(entry.photoReference)refs.push(entry.photoReference);};
-  if(decision==="REMOVE"||decision==="WARN"){removeEntry(s.entries.find((e:any)=>e.entryId===report.entryId));}
-  if(decision==="WARN"){target.notice={id:newId("N"),text:"The host has sent a safety warning. Please follow the Photo Safety Agreement. The reported photo was removed from this game.",createdAt:now};report.status="WARNED";}
+  if(!playerReport&&(decision==="REMOVE"||decision==="WARN")){removeEntry(s.entries.find((e:any)=>e.entryId===report.entryId));}
+  if(decision==="WARN"){target.notice={id:newId("N"),text:playerReport?"The host has sent a safety warning. Please follow the game safety rules.":"The host has sent a safety warning. Please follow the Photo Safety Agreement. The reported photo was removed from this game.",createdAt:now};report.status="WARNED";}
   else if(decision==="BLOCK"){
    target.blocked=true;target.blockedAt=now;target.notice={id:newId("N"),text:"You have been blocked from this game by the host. Your photos were removed and you cannot rejoin this match.",createdAt:now};
    for(const entry of s.entries.filter((e:any)=>e.playerId===target.playerId))removeEntry(entry);
