@@ -1,6 +1,6 @@
 /* Find It! V2 - challenge cards, progress and completion UI */
 (function(){
- let reviewIds=[],reviewBusy=false;
+ let reviewIds=[],reviewBusy=false,earlyReview=false;
  let loading=false,hostProgressTimer=null,hostProgressLoading=false,startVotingBusy=false;
 
  async function loadChallenges(){
@@ -67,7 +67,7 @@
    document.getElementById("completionTitle").textContent="All done!";
    document.getElementById("completionText").textContent=data.everyoneComplete?"Everyone has completed the challenges.":"You've completed all challenges. Waiting for the other players...";
   }
-  if(FindItApp.state.session&&FindItApp.state.session.isHost&&FindItApp.state.game&&FindItApp.state.game.status==="PLAYING")startHostProgressRefresh();else stopHostProgressRefresh();
+  if(FindItApp.state.session&&FindItApp.state.session.isHost&&FindItApp.state.game&&FindItApp.state.game.status==="PLAYING")startHostProgressRefresh();else{stopHostProgressRefresh();const box=document.getElementById("hostProgress");box.hidden=true;box.replaceChildren();}
   FindItApp.showMessage("challengeMessage","",false);
  }
 
@@ -101,25 +101,27 @@
  function startHostProgressRefresh(){if(hostProgressTimer||hostProgressLoading||!FindItApp.state.game||FindItApp.state.game.status!=="PLAYING"||!FindItApp.state.session||!FindItApp.state.session.isHost)return;scheduleNextHostProgress(0);}
  function scheduleNextHostProgress(delay){if(hostProgressTimer)clearTimeout(hostProgressTimer);if(!FindItApp.state.game||FindItApp.state.game.status!=="PLAYING"||!FindItApp.state.session||!FindItApp.state.session.isHost){stopHostProgressRefresh();return;}hostProgressTimer=setTimeout(async()=>{hostProgressTimer=null;await loadHostProgress();if(FindItApp.state.game&&FindItApp.state.game.status==="PLAYING"&&FindItApp.state.session&&FindItApp.state.session.isHost)scheduleNextHostProgress(1500);else stopHostProgressRefresh();},delay);}
  function stopHostProgressRefresh(){if(hostProgressTimer)clearTimeout(hostProgressTimer);hostProgressTimer=null;}
- async function loadHostProgress(){const session=FindItApp.state.session;if(!session||!session.isHost||!FindItApp.state.game||FindItApp.state.game.status!=="PLAYING"||hostProgressLoading)return;hostProgressLoading=true;try{const data=await FindItAPI.get("getCompletionStatus",{gameCode:session.gameCode,playerId:session.playerId,_t:Date.now()});if(!FindItApp.state.game||FindItApp.state.game.status!=="PLAYING")return;const box=document.getElementById("hostProgress");box.hidden=false;box.innerHTML='<h3>Player progress</h3>'+data.players.map(p=>'<div class="player-progress"><span>'+escapeHtml(p.name)+(p.isHost?' (Host)':'')+'</span><strong>'+p.completedCount+'/'+p.challengeCount+(p.complete?' ✓':'')+'</strong></div>').join('')+(data.everyoneComplete?'<p class="ready-note">Everyone is complete. The host must review photos before voting.</p><button id="startVotingButton" class="button primary">Go to Voting</button>':'');if(data.everyoneComplete){const button=document.getElementById("startVotingButton");button.disabled=startVotingBusy;button.onclick=openPhotoReview;}}catch(error){console.warn("[FindIt Challenges] Completion poll failed; preserving progress.",error);}finally{hostProgressLoading=false;}}
+ async function loadHostProgress(){const session=FindItApp.state.session;if(!session||!session.isHost||!FindItApp.state.game||FindItApp.state.game.status!=="PLAYING"||hostProgressLoading)return;hostProgressLoading=true;try{const data=await FindItAPI.get("getCompletionStatus",{gameCode:session.gameCode,playerId:session.playerId,_t:Date.now()});if(!FindItApp.state.game||FindItApp.state.game.status!=="PLAYING"||FindItApp.state.session?.gameCode!==session.gameCode||!FindItApp.state.session?.isHost)return;const box=document.getElementById("hostProgress");box.hidden=false;box.innerHTML='<h3>Player progress</h3>'+data.players.map(p=>'<div class="player-progress"><span>'+escapeHtml(p.name)+(p.isHost?' (Host)':'')+'</span><strong>'+p.completedCount+'/'+p.challengeCount+(p.complete?' ✓':'')+'</strong></div>').join('')+ '<p class="ready-note">'+(data.everyoneComplete?'Everyone is complete. Review photos before voting.':'If anyone has dropped out, you can move on with the photos already submitted.')+'</p><button id="startVotingButton" type="button" class="button primary">Go to Voting</button><button id="endGameEarlyButton" type="button" class="button secondary">End Game</button>';const button=document.getElementById("startVotingButton");button.disabled=startVotingBusy;button.onclick=()=>openPhotoReview(!data.everyoneComplete);document.getElementById("endGameEarlyButton").onclick=()=>FindItApp.closeGameEarly("challengeMessage");}catch(error){console.warn("[FindIt Challenges] Completion poll failed; preserving progress.",error);}finally{hostProgressLoading=false;}}
 
  function withTimeout(promise,ms){return Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>{const e=new Error("Start Voting response timed out.");e.code="START_VOTING_TIMEOUT";reject(e);},ms))]);}
- async function verifyVotingState(){try{await FindItApp.pollNow();return !!(FindItApp.state.game&&FindItApp.state.game.status==="VOTING");}catch(_){return false;}}
+ async function verifyVotingState(){try{await FindItApp.pollNow();return !!(FindItApp.state.game&&["VOTING","CHALLENGE_RESULTS","OVERALL_VOTING","FINISHED"].includes(FindItApp.state.game.status));}catch(_){return false;}}
  async function startVoting(){
   if(startVotingBusy||reviewBusy)return;
   if(!document.getElementById("hostReviewConfirm").checked)return;
   const button=document.getElementById("startVotingButton"),s=FindItApp.state.session;
   if(!s)return;
   startVotingBusy=true;document.getElementById("confirmStartVoting").disabled=true;if(button)button.disabled=true;FindItApp.showMessage("challengeMessage","Starting voting…",false);
-  try{await withTimeout(FindItAPI.post("startVoting",{gameCode:s.gameCode,playerId:s.playerId,reviewConfirmed:true,reviewedEntryIds:reviewIds}),12000);document.getElementById("hostPhotoReviewDialog").close();stopHostProgressRefresh();await FindItApp.pollNow();}
-  catch(error){const nowVoting=await verifyVotingState();if(nowVoting){stopHostProgressRefresh();return;}FindItApp.showMessage("hostReviewMessage",error.message||"Could not start voting. Please try again.",true);}
+  try{await withTimeout(FindItAPI.post("startVoting",{gameCode:s.gameCode,playerId:s.playerId,reviewConfirmed:true,reviewedEntryIds:reviewIds,allowIncomplete:earlyReview}),12000);document.getElementById("hostPhotoReviewDialog").close();stopHostProgressRefresh();await FindItApp.pollNow();}
+  catch(error){const nowVoting=await verifyVotingState();if(nowVoting){const dialog=document.getElementById("hostPhotoReviewDialog");if(dialog.open)dialog.close();stopHostProgressRefresh();return;}FindItApp.showMessage("hostReviewMessage",error.code==="REVIEW_REQUIRED"?"Photos changed while you were reviewing. Close and reopen the review to see all photos.":error.message||"Could not start voting. Please try again.",true);}
   finally{startVotingBusy=false;document.getElementById("confirmStartVoting").disabled=!document.getElementById("hostReviewConfirm").checked;const currentButton=document.getElementById("startVotingButton");if(currentButton&&(!FindItApp.state.game||FindItApp.state.game.status==="PLAYING"))currentButton.disabled=false;}
  }
 
 
- function reviewPayload(){const s=FindItApp.state.session;return {gameCode:s.gameCode,playerId:s.playerId};}
- async function openPhotoReview(){
-  if(reviewBusy)return;
+ function reviewPayload(){const s=FindItApp.state.session;return {gameCode:s.gameCode,playerId:s.playerId,allowIncomplete:earlyReview};}
+ async function openPhotoReview(incomplete){
+  if(reviewBusy||startVotingBusy)return;
+  if(incomplete&&!window.confirm("Move on without waiting for everyone? Only photos submitted before voting starts will count. Unfinished challenges will be skipped."))return;
+  earlyReview=!!incomplete;
   const dialog=document.getElementById("hostPhotoReviewDialog");
   if(!dialog.open)dialog.showModal();
   reviewBusy=true;reviewIds=[];

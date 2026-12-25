@@ -44,18 +44,17 @@ async function load(code:string){
  const rows=await db("findit_games?game_code=eq."+enc(code)+"&select=game_code,host_player_id,status,challenge_count,ended_early,snapshot,version,last_activity_at");
  if(!rows?.length) fail("GAME_NOT_FOUND","Game "+code+" could not be found.");
  const g=rows[0],s=g.snapshot||{};
- if(g.status==="CLEANING"||Date.parse(g.last_activity_at)<=Date.now()-86400000)fail("GAME_NOT_FOUND","This game expired after 24 hours without activity. Its photos are being deleted.");
+ if(g.status==="CLEANING")fail("GAME_NOT_FOUND","This game has closed. Its photos are being deleted.");
+ if(Date.parse(g.last_activity_at)<=Date.now()-86400000)fail("GAME_NOT_FOUND","This game expired after 24 hours without activity. Its photos are being deleted.");
  return {row:g,state:{...s,players:s.players||[],challenges:s.challenges||[],entries:s.entries||[],votes:s.votes||[],reports:s.reports||[]}};
 }
 async function save(code:string,g:any,state:any){
- {
-  const r=await fetch(SUPABASE_URL+"/rest/v1/rpc/findit_save_snapshot",{method:"POST",headers:{apikey:KEY,Authorization:"Bearer "+KEY,"Content-Type":"application/json"},body:JSON.stringify({p_game_code:code,p_expected_version:g.version,p_snapshot:state})});
-  const raw=await r.text();if(!r.ok)throw new Error("Game save failed: "+raw.slice(0,200));
-  const v=Number(JSON.parse(raw));
-  if(v){g.version=v;await db("findit_games?game_code=eq."+enc(code),{method:"PATCH",body:JSON.stringify({status:g.status})});return;}
-  fail("GAME_BUSY","Another game action is saving. Please retry.");
- }
- fail("GAME_BUSY","Another game action is saving. Please retry.");
+ // Atomically save the state and phase, including the version guard: stale actions cannot reopen a closed game.
+ const cutoff=new Date(Date.now()-86400000).toISOString();
+ const activity=g.status==="CLEANING"?cutoff:new Date().toISOString();
+ const rows=await db("findit_games?game_code=eq."+enc(code)+"&version=eq."+enc(String(g.version))+"&status=neq.CLEANING&last_activity_at=gt."+enc(cutoff)+"&select=version",{method:"PATCH",body:JSON.stringify({snapshot:state,status:g.status,ended_early:!!g.ended_early,version:Number(g.version)+1,last_activity_at:activity})});
+ if(!rows?.length)fail("GAME_BUSY","Another game action is saving or the game has closed. Please retry.");
+ g.version=rows[0].version;
 }
 async function player(g:any,s:any,id:string,token:string){const p=s.players.find((x:any)=>x.playerId===id&&!x.blocked);if(!p)fail("SESSION_INVALID","This player session is no longer valid.");if(p.rejoinTokenHash&&(await hashRejoinToken(token))!==p.rejoinTokenHash)fail("SESSION_INVALID","This player session is no longer valid.");if(p.rejoinToken&&p.rejoinToken!==token)fail("SESSION_INVALID","This player session is no longer valid.");return p;}
 function gamePublic(g:any){const packId=String(g.snapshot?.packId||"CLASSIC");return {gameCode:g.game_code,status:g.status,challengeCount:g.challenge_count,endedEarly:g.ended_early,packId};}
@@ -77,9 +76,9 @@ async function getResults(code:string,s:any,withPhotos=true){
   if(!photos.length){results.push({challengeId:c.challengeId,challengeNumber:c.challengeNumber,name:c.name,winners:[],topVotes:0,uncontested:false});continue;}
   const counts:any={};photos.forEach((e:any)=>counts[e.entryId]=0);
   s.votes.filter((v:any)=>v.challengeId===c.challengeId).forEach((v:any)=>{if(counts[v.entryId]!==undefined)counts[v.entryId]++;});
-  const top=Math.max(...Object.values(counts) as number[]),ws=photos.length===1?photos:photos.filter((e:any)=>counts[e.entryId]===top);
+  const top=Math.max(...Object.values(counts) as number[]),unvoted=photos.length>1&&top===0&&s.earlyVotingClosed===true,ws=unvoted?[]:photos.length===1?photos:photos.filter((e:any)=>counts[e.entryId]===top);
   const winners=[];for(const e of ws){challengeWins[e.playerId]=(challengeWins[e.playerId]||0)+1;winners.push({entryId:e.entryId,playerId:e.playerId,name:names[e.playerId]||"Player",photoReference:e.photoReference,totalVotes:counts[e.entryId]||0,photoUrl:withPhotos?await photoUrl(e.photoReference):""});}
-  results.push({challengeId:c.challengeId,challengeNumber:c.challengeNumber,name:c.name,topVotes:photos.length===1?0:top,uncontested:photos.length===1,winners});
+  results.push({challengeId:c.challengeId,challengeNumber:c.challengeNumber,name:c.name,topVotes:photos.length===1?0:top,uncontested:photos.length===1,unvoted,winners});
  }
  const max=Math.max(0,...Object.values(challengeWins) as number[]),leaderIds=activePlayers(s).filter((p:any)=>challengeWins[p.playerId]===max&&max>0).map((p:any)=>p.playerId);
  const chosen=s.overallWinnerEntryId?s.entries.find((e:any)=>e.entryId===s.overallWinnerEntryId&&e.status==="SUBMITTED"):null;
@@ -93,7 +92,15 @@ async function finishAndRecord(code:string,g:any,s:any){
  if(result.overallWinner)rows.push({game_code:code,played_at:playedAt,record_type:"OVERALL",winner_player_id:result.overallWinner.playerId,winner_name:result.overallWinner.name,winning_photo_reference:result.overallWinner.photoReference,challenge_wins:result.challengeWins[result.overallWinner.playerId]||0,is_joint_winner:false,is_overall_winner:true});
  else rows.push({game_code:code,played_at:playedAt,record_type:"NO_WINNER",winner_name:"No winner"});
  if(rows.length)await db("findit_winners",{method:"POST",body:JSON.stringify(rows.map(row=>({challenge_number:null,challenge_name:null,winner_player_id:null,challenge_wins:null,winning_photo_reference:null,is_joint_winner:false,is_overall_winner:false,...row})))});
- g.status="FINISHED";await save(code,g,s);
+ g.status="FINISHED";
+ try{await save(code,g,s);}
+ catch(error:any){
+  if(rows.length&&error?.code==="GAME_BUSY"){
+   try{await db("findit_winners?game_code=eq."+enc(code)+"&played_at=eq."+enc(playedAt),{method:"DELETE"});}
+   catch(cleanupError){console.error("Uncommitted winner cleanup failed",code,cleanupError);}
+  }
+  throw error;
+ }
  return {gameCode:code,status:"FINISHED",hasWinner:result.hasWinner,overallWinners:result.overallWinners,overallWinner:result.overallWinner,maxChallengeWins:result.maxChallengeWins};
 }
 async function startOverallTieBreak(code:string,g:any,s:any,candidates:any[]){
@@ -116,13 +123,16 @@ async function acceptOverallVote(code:string,g:any,s:any,pid:string,entryId:stri
  s.overallVotes=s.overallVotes||[];if(s.overallVotes.some((v:any)=>v.round===round&&v.voterPlayerId===pid))fail("ALREADY_VOTED","You have already voted in this tie-break round.");
  s.overallVotes.push({round,voterPlayerId:pid,entryId,photoOwnerPlayerId:selected.playerId,votedAt:new Date().toISOString()});
  const active=activePlayers(s),complete=active.length>0&&active.every((p:any)=>s.overallVotes.some((v:any)=>v.round===round&&v.voterPlayerId===p.playerId));
- if(complete){
-  const counts:any={};candidates.forEach((e:any)=>counts[e.entryId]=0);s.overallVotes.filter((v:any)=>v.round===round).forEach((v:any)=>{if(counts[v.entryId]!==undefined)counts[v.entryId]++;});
-  const top=Math.max(...Object.values(counts) as number[]),tied=candidates.filter((e:any)=>counts[e.entryId]===top);
-  if(tied.length===1){s.overallWinnerEntryId=tied[0].entryId;s.overallRevealed=true;return await finishAndRecord(code,g,s);}
-  s.overallCandidates=tied.map((e:any)=>e.entryId);s.overallVoteRound=round+1;s.overallVotes=[];
- }
- await save(code,g,s);return {accepted:true,overallTieBreak:true,round:s.overallVoteRound,allVotingComplete:complete};
+  if(complete)return await resolveOverallRound(code,g,s,candidates);
+  await save(code,g,s);return {accepted:true,overallTieBreak:true,round:s.overallVoteRound,allVotingComplete:false};
+}
+async function resolveOverallRound(code:string,g:any,s:any,candidates:any[]){
+ const round=Number(s.overallVoteRound||1),counts:any={};candidates.forEach((e:any)=>counts[e.entryId]=0);
+ (s.overallVotes||[]).filter((v:any)=>v.round===round).forEach((v:any)=>{if(counts[v.entryId]!==undefined)counts[v.entryId]++;});
+ const top=Math.max(...Object.values(counts) as number[]),tied=candidates.filter((e:any)=>counts[e.entryId]===top);
+ if(tied.length===1){s.overallWinnerEntryId=tied[0].entryId;s.overallRevealed=true;return await finishAndRecord(code,g,s);}
+ s.overallCandidates=tied.map((e:any)=>e.entryId);s.overallVoteRound=round+1;s.overallVotes=[];
+ await save(code,g,s);return {accepted:true,overallTieBreak:true,round:s.overallVoteRound,allVotingComplete:true};
 }
 
 async function listStoredFiles(prefix:string){
@@ -153,7 +163,7 @@ async function cleanupExpiredGames(){
 
 async function action(a:string,d:any){
  if(a==="cleanupExpiredGames")return await cleanupExpiredGames();
- if(a==="health")return {version:"3.0.3",challengePacks:true,inactivityExpiryHours:24,status:"ok",provider:"supabase",selfVoteRule:"half-rounded-down",photoScreening:VISION_API_KEY?"configured":"not-configured"};
+ if(a==="health")return {version:"3.0.4",hostDropoutControls:true,challengePacks:true,inactivityExpiryHours:24,status:"ok",provider:"supabase",selfVoteRule:"half-rounded-down",photoScreening:VISION_API_KEY?"configured":"not-configured"};
  if(a==="getLatestWinner"){
   const rows=await db("findit_winners?select=game_code,winner_name,record_type,played_at&record_type=eq.OVERALL&order=played_at.desc&limit=1");
   return rows?.length?{hasWinner:true,gameCode:rows[0].game_code,winnerName:rows[0].winner_name,photoUrl:""}:{hasWinner:false};
@@ -180,6 +190,14 @@ async function action(a:string,d:any){
   const newToken=newRejoinToken(),p={playerId:newId("P"),gameCode:code,name,isHost:false,rejoinTokenHash:await hashRejoinToken(newToken)};s.players.push(p);await save(code,g,s);return {game:gamePublic(g),player:playerPrivate(p,newToken),reused:false};
  }
  const pid=String(d.playerId||""),candidate=s.players.find((p:any)=>p.playerId===pid);if(a==="getGameState"&&candidate?.blocked){const supplied=String(d.rejoinToken||"");if(candidate.rejoinTokenHash&&(await hashRejoinToken(supplied))!==candidate.rejoinTokenHash)fail("SESSION_INVALID","This player session is no longer valid.");if(candidate.rejoinToken&&candidate.rejoinToken!==supplied)fail("SESSION_INVALID","This player session is no longer valid.");return {blocked:true,notice:candidate.notice?.text||"You have been blocked from this game by the host."};}const me=await player(g,s,pid,String(d.rejoinToken||""));
+ if(a==="closeGameEarly"){
+  if(pid!==g.host_player_id)fail("HOST_ONLY","Only the host can end the game.");
+  if(d.confirmed!==true)fail("CONFIRM_REQUIRED","Confirm that the game and all its photos will be deleted.");
+  if(!["PLAYING","VOTING","OVERALL_VOTING","CHALLENGE_RESULTS"].includes(g.status))fail("INVALID_GAME_STATE","This game cannot be ended early now.");
+  g.status="CLEANING";g.ended_early=true;await save(code,g,s);
+  try{const photosRemoved=await deleteGameData(code);return {closed:true,photosRemoved,cleanupPending:false};}
+  catch(error){console.error("Early game cleanup will retry",code,error);return {closed:true,cleanupPending:true};}
+ }
  if(a==="getGameState")return {game:gamePublic(g),player:{...playerPublic(me),notice:me.notice||null},players:activePlayers(s).map(playerListPublic)};
  if(a==="acknowledgePlayerNotice") {if(me.notice&&String(d.noticeId||"")===me.notice.id){me.notice=null;await save(code,g,s);}return {acknowledged:true};}
  if(a==="selectChallengePack"){
@@ -212,11 +230,23 @@ async function action(a:string,d:any){
    await storage("object/"+BUCKET+"/"+ref,{method:"POST",headers:{"Content-Type":"image/"+type,"x-upsert":"false"},body:bytes});
   }
   const e={entryId:newId("E"),gameCode:code,playerId:pid,challengeId:c.challengeId,challengeNumber:c.challengeNumber,status:a==="passChallenge"?"PASSED":"SUBMITTED",photoReference:ref,submittedAt:new Date().toISOString()};
-  s.entries.push(e);await save(code,g,s);return {entryId:e.entryId,status:e.status,completed:complete(s,pid),everyoneComplete:everyone(s)};
+  s.entries.push(e);
+  try{await save(code,g,s);}
+  catch(error:any){
+   // A failed compare-and-swap means this unique upload was not recorded.
+   if(ref&&error?.code==="GAME_BUSY"){
+    for(let attempt=0;attempt<3;attempt++){
+     try{await storage("object/"+BUCKET,{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({prefixes:[ref]})});break;}
+     catch(cleanupError){if(attempt===2)console.error("Uncommitted photo cleanup failed",code,cleanupError);}
+    }
+   }
+   throw error;
+  }
+  return {entryId:e.entryId,status:e.status,completed:complete(s,pid),everyoneComplete:everyone(s)};
  }
  if(a==="getPhotoReview"){
   if(pid!==g.host_player_id)fail("HOST_ONLY","Only the host can review photos before voting.");
-  if(g.status!=="PLAYING"||!everyone(s))fail("REVIEW_NOT_READY","Wait until everyone has submitted or passed.");
+  if(g.status!=="PLAYING"||(!everyone(s)&&String(d.allowIncomplete)!=="true"))fail("REVIEW_NOT_READY","Wait until everyone has submitted or passed, or choose to move on early.");
   const photos=[];
   for(const entry of s.entries.filter((e:any)=>e.status==="SUBMITTED")){
    photos.push({entryId:entry.entryId,challengeName:s.challenges.find((c:any)=>c.challengeId===entry.challengeId)?.name||"Challenge",photoUrl:await photoUrl(entry.photoReference)});
@@ -225,7 +255,7 @@ async function action(a:string,d:any){
  }
  if(a==="rejectReviewPhoto"){
   if(pid!==g.host_player_id)fail("HOST_ONLY","Only the host can reject photos before voting.");
-  if(g.status!=="PLAYING"||!everyone(s))fail("REVIEW_NOT_READY","Photos can only be reviewed after everyone finishes and before voting.");
+  if(g.status!=="PLAYING"||(!everyone(s)&&d.allowIncomplete!==true))fail("REVIEW_NOT_READY","Photos can only be reviewed before voting, when everyone finishes or the host chooses to move on.");
   const entry=s.entries.find((e:any)=>e.entryId===String(d.entryId)&&e.status==="SUBMITTED");
   if(!entry)fail("ENTRY_NOT_FOUND","That photo is no longer awaiting review.");
   entry.status="REMOVED";entry.rejectedByHost=true;
@@ -234,7 +264,8 @@ async function action(a:string,d:any){
   return {rejected:true};
  }
  if(a==="startVoting"){
-  if(pid!==g.host_player_id)fail("HOST_ONLY","Only the host can start voting.");if(g.status!=="PLAYING")fail("INVALID_GAME_STATE","Voting can only start after gameplay.");if(!everyone(s))fail("PLAYERS_NOT_COMPLETE","All players must complete their challenges before voting starts.");
+  if(pid!==g.host_player_id)fail("HOST_ONLY","Only the host can start voting.");if(g.status!=="PLAYING")fail("INVALID_GAME_STATE","Voting can only start after gameplay.");if(!everyone(s)&&d.allowIncomplete!==true)fail("PLAYERS_NOT_COMPLETE","Wait for all players or choose to move on early.");
+  if(!everyone(s))g.ended_early=true;
   if(d.reviewConfirmed!==true||JSON.stringify([...(d.reviewedEntryIds||[])].sort())!==JSON.stringify(s.entries.filter((e:any)=>e.status==="SUBMITTED").map((e:any)=>e.entryId).sort()))fail("REVIEW_REQUIRED","Review every remaining photo before starting voting.");
   const count=voteable(s).length;if(!count){g.status="CHALLENGE_RESULTS";await save(code,g,s);return {status:g.status,voteableChallengeCount:0};}
   g.status="VOTING";await save(code,g,s);return {status:g.status,voteableChallengeCount:count};
@@ -305,7 +336,14 @@ async function action(a:string,d:any){
   if(pid!==g.host_player_id)fail("HOST_ONLY","Only the host can finish the game.");
   if((s.reports||[]).some((r:any)=>r.status==="PENDING"))fail("REPORTS_PENDING","The host must review all reported photos before revealing results.");
   if(g.status==="PLAYING"&&canSkipVoting(s)){if(d.reviewConfirmed!==true||JSON.stringify([...(d.reviewedEntryIds||[])].sort())!==JSON.stringify(s.entries.filter((e:any)=>e.status==="SUBMITTED").map((e:any)=>e.entryId).sort()))fail("REVIEW_REQUIRED","Review every remaining photo before starting voting.");g.status="CHALLENGE_RESULTS";await save(code,g,s);return {status:g.status};}
-  if(g.status!=="VOTING")fail("INVALID_GAME_STATE","The game can only finish after voting.");if(!allVoted(s))fail("VOTING_NOT_COMPLETE","All players must finish voting first.");
+  if(g.status==="OVERALL_VOTING"&&d.allowIncomplete===true){
+   const round=Number(s.overallVoteRound||1),candidates=(s.overallCandidates||[]).map((id:string)=>s.entries.find((e:any)=>e.entryId===id&&e.status==="SUBMITTED")).filter(Boolean);
+   if(!(s.overallVotes||[]).some((v:any)=>v.round===round))fail("NO_VOTES","At least one vote is needed to finish this tie-break. You can end the game instead.");
+   g.ended_early=true;return await resolveOverallRound(code,g,s,candidates);
+  }
+  if(g.status!=="VOTING")fail("INVALID_GAME_STATE","The game can only finish after voting.");
+  if(!allVoted(s)&&d.allowIncomplete!==true)fail("VOTING_NOT_COMPLETE","All players must finish voting first.");
+  if(!allVoted(s)){s.earlyVotingClosed=true;g.ended_early=true;}
   g.status="CHALLENGE_RESULTS";await save(code,g,s);return {status:g.status};
  }
  if(a==="revealOverallWinner"){
@@ -336,7 +374,7 @@ Deno.serve(async (req:Request)=>{
   else{d=await req.json();a=a||d.action;}
   const sessionToken=req.headers.get("x-findit-rejoin-token");if(sessionToken&&!d.rejoinToken)d.rejoinToken=sessionToken;
   if(!a)fail("ACTION_REQUIRED","API action is required.");
-  if(a==="selectChallengePack"&&req.method!=="POST")fail("METHOD_NOT_ALLOWED","Select a pack using POST.");
+  if(["selectChallengePack","closeGameEarly","startVoting","rejectReviewPhoto","finishGame"].includes(a)&&req.method!=="POST")fail("METHOD_NOT_ALLOWED","Use POST for this game action.");
   return out({ok:true,data:await action(a,d)});
  }catch(e:any){return out({ok:false,error:{code:e.code||"SERVER_ERROR",message:e.message||String(e)}},400);}
 });

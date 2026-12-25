@@ -9,7 +9,7 @@ A multiplayer photo-hunt game. The live app now uses Caroline's Supabase project
 - The host is also a player.
 - Four-character game codes.
 - The host chooses 1–10 challenges.
-- No game timer.
+- No game timer. The host may start voting early using submitted photos after the same safety review, reveal winners early using votes already cast, or end the game and delete its data. Contested categories with no votes have no winner if voting ends early. Returning players can vote until voting closes. Early tie-break rounds require at least one vote; tied votes repeat as normal.
 - Each challenge is completed by `SUBMITTED` or `PASSED`.
 - Voting is anonymous until results.
 - One vote per player per contested challenge.
