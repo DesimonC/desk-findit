@@ -28,10 +28,11 @@
   }
   box.innerHTML=html;
   const reveal=document.getElementById("revealOverallWinnerButton");if(reveal){reveal.hidden=!isHost||data.overallRevealed;reveal.disabled=false;}
-  if(endButton)endButton.hidden=!data.overallRevealed;
+  if(endButton){endButton.hidden=!data.overallRevealed&&!isHost;if(isHost&&!data.overallRevealed)endButton.textContent="End Game";}
   FindItApp.showMessage("resultsMessage",data.overallRevealed?(isHost?"Closing the game deletes all stored photos and active game data, including the best photo of the game.":"The host can close the game and delete all stored photos and game data."):(isHost?"Review the category winners, then reveal the overall winner when ready.":"The host will reveal the overall winner after the category results."),false);
  }
  async function endGame(){
+  if(FindItApp.state.session?.isHost&&FindItApp.state.game?.status==="CHALLENGE_RESULTS"){await FindItApp.closeGameEarly("resultsMessage");return;}
   const b=document.getElementById("endGameButton");
   if(b)b.disabled=true;
   const s=FindItApp.state.session;
