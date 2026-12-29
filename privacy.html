@@ -10,7 +10,7 @@
 <body><main class="wrap"><article class="card">
 <p><a href="./">← Back to Find It!</a></p>
 <h1>Find It! Privacy Notice</h1>
-<p class="small">Last updated: 3 December 2026</p>
+<p class="small">Last updated: 29 December 2026</p>
 <p>This notice explains how DesK Apps, run by Desmond Kennett (“we”), handles information when you use Find It!. For privacy questions or requests, contact <a href="mailto:DesK.Apps.DK@gmail.com">DesK.Apps.DK@gmail.com</a>.</p>
 <h2>Information the game uses</h2>
 <ul>
@@ -24,9 +24,9 @@
 <p>We use this information to run the game you join, show submissions and results to the other players in that game, maintain the host’s controls, and review reports to help keep play safe. We rely on providing the game you request and our legitimate interests in preventing misuse and maintaining safe games. Please contact us if you want more information about these bases.</p>
 <h2>Who can see information</h2>
 <p>Other players in your game can see your display name, submitted photos and game results. The host can review safety reports and their reasons, and can remove photos, warn players or block them from that game. Reports are not shown to the player being reported.</p>
-<p>We use Supabase to process game data and store photos in private storage. The app creates time-limited photo links for display in the game. If automated photo screening is configured for a deployment, the submitted photo may also be sent to Google Cloud Vision for screening. Hosting providers may process technical request information. These providers process information to deliver their services.</p>
+<p>We use Supabase to process game data. Photos are kept in private Supabase Storage, separate from the game database, and shown through temporary links. If automated photo screening is enabled for a deployment, a compressed copy of a submitted photo is sent to Google Cloud Vision SafeSearch before storage. Hosting providers may also process technical request information. These providers process information to deliver their services.</p>
 <h2>How long we keep it</h2>
-<p>Game data and photos are intended to be deleted when the host closes a game or after 24 hours of inactivity. An automated cleanup job is configured to remove expired games; actual cleanup depends on that job being enabled and operating. Safety reports are part of the game record and follow the same deletion schedule. Some limited technical records may be retained by service providers under their own retention practices.</p>
+<p>When the host ends a game, the game data and all saved photos, including the winning photo, are scheduled for deletion. A game also expires after 24 hours without a game action. An automatic cleanup job runs every 15 minutes and retries failed deletions. Safety reports, moderation decisions and private rejoin-token records follow the same game deletion schedule. Hosting and other service providers may retain limited technical records under their own retention practices.</p>
 <h2>Your choices and requests</h2>
 <p>You can choose what display name and photo to submit, and you can leave the game. You can ask us to access, correct or delete personal information, or raise a concern, by emailing <a href="mailto:DesK.Apps.DK@gmail.com">DesK.Apps.DK@gmail.com</a>. We will consider and respond to requests as required by applicable law. You may also complain to the UK Information Commissioner’s Office at <a href="https://ico.org.uk/make-a-complaint/">ico.org.uk/make-a-complaint</a>.</p>
 <h2>Children and safe use</h2>
