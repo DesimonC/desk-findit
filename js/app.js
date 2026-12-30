@@ -14,7 +14,7 @@
  function clearRetryIndicator(){const el=document.getElementById("globalMessage");if(!el)return;if(el.classList.contains("retrying")){el.textContent="";el.classList.remove("retrying");}}
  function navigate(screenId,options){const target=document.getElementById(screenId);if(!target)throw new Error("Unknown screen: "+screenId);document.querySelectorAll(".screen").forEach(el=>{el.classList.remove("active");el.hidden=true;});target.hidden=false;target.classList.add("active");state.screen=screenId;state.localActivity=options&&options.activity?options.activity:null;window.scrollTo(0,0);}
  function syncSessionFromServer(data){if(!data||!data.player||!state.session)return;const p=data.player,next={gameCode:p.gameCode||data.game.gameCode,playerId:p.playerId,playerName:p.name,rejoinToken:state.session.rejoinToken||"",isHost:p.isHost===true};if(state.session.gameCode!==String(next.gameCode).toUpperCase()||state.session.playerId!==String(next.playerId)||state.session.playerName!==String(next.playerName)||state.session.isHost!==next.isHost||state.session.rejoinToken!==next.rejoinToken)state.session=FindItSession.set(next);}
- const packNames={CLASSIC:"Classic",HALLOWEEN:"Halloween",CHRISTMAS:"Christmas",AT_WORK:"At Work"};
+ const packNames={CLASSIC:"Classic",HALLOWEEN:"Halloween",CHRISTMAS:"Christmas",AT_WORK:"At Work",OUTDOORS:"Outdoors"};
  function renderLobbyPack(game,isHost){
   const selector=document.getElementById("lobbyPackSelector"),chosen=document.getElementById("lobbyChosenPack"),start=document.getElementById("startGameButton");
   if(!selector||!chosen)return;
