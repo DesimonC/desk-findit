@@ -19,13 +19,16 @@
   const selector=document.getElementById("lobbyPackSelector"),chosen=document.getElementById("lobbyChosenPack"),start=document.getElementById("startGameButton");
   if(!selector||!chosen)return;
   const packId=game?.packId||"CLASSIC",name=packNames[packId]||packNames.CLASSIC,canChoose=isHost&&game?.status==="WAITING";
+  const christmasOpen=game?.christmasPackAvailable===true;
+  const christmasNote=document.getElementById("christmasPackAvailability");
+  if(christmasNote)christmasNote.textContent=christmasOpen?"Free during testing · 1–29 December":"Locked · available 1–29 December (UK time)";
   selector.hidden=!canChoose;
-  chosen.textContent=(isHost?"Selected pack: ":"The host selected: ")+name;
+  chosen.textContent=(isHost?"Selected pack: ":"The host selected: ")+name+(packId==="CHRISTMAS"&&!christmasOpen&&game?.status==="WAITING"?" — Christmas is out of season. Choose another pack.":"");
   selector.querySelectorAll('input[name="lobbyPack"]').forEach(input=>{
    if(!state.packSaving)input.checked=input.value===packId;
-   input.disabled=!canChoose||state.packSaving;
+   input.disabled=!canChoose||state.packSaving||(input.value==="CHRISTMAS"&&!christmasOpen);
   });
-  start.disabled=!canChoose||state.packSaving;
+  start.disabled=!canChoose||state.packSaving||(packId==="CHRISTMAS"&&!christmasOpen);
  }
  function renderLobby(data){syncSessionFromServer(data);document.getElementById("lobbyGameCode").textContent=data.game.gameCode;const list=document.getElementById("lobbyPlayers");list.innerHTML="";data.players.forEach(player=>{const li=document.createElement("li");li.textContent=player.name+(player.isHost?" (Host)":"");list.appendChild(li);});const start=document.getElementById("startGameButton"),serverIsHost=!!(data.player&&data.player.isHost===true),share=document.getElementById("shareGameButton"),rejoin=document.getElementById("shareRejoinButton"),hint=document.getElementById("lobbyInviteHint");start.hidden=!serverIsHost;renderLobbyPack(state.packSaving&&state.game?.gameCode===data.game.gameCode?state.game:data.game,serverIsHost);if(share)share.hidden=!serverIsHost;if(rejoin)rejoin.hidden=false;if(hint)hint.textContent=serverIsHost?"Share the game invitation with new players before the game starts. Keep your personal rejoin link private.":"Save your personal rejoin link somewhere private. It returns you to this player session and carries safety notices.";document.getElementById("lobbyMessage").textContent=serverIsHost?"When everyone has joined, start the game.":"Waiting for the host to start the game…";}
  function showSafetyNotice(notice){if(!notice||!notice.id||lastNoticeId===notice.id)return;lastNoticeId=notice.id;showMessage("globalMessage",notice.text||"The host has sent you a safety notice.",false);if(state.session)FindItAPI.post("acknowledgePlayerNotice",{gameCode:state.session.gameCode,playerId:state.session.playerId,noticeId:notice.id}).catch(()=>{lastNoticeId="";});}
