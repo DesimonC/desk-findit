@@ -66,3 +66,11 @@ export async function collectNestedStoragePaths(listPage, root, pageSize = 1000)
   }
   return files;
 }
+
+// Seasonal packs use UK calendar dates, independent of device or server timezone.
+export function christmasPackAvailable(now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-GB", {timeZone:"Europe/London",month:"numeric",day:"numeric"}).formatToParts(now);
+  const month = Number(parts.find(part => part.type === "month")?.value);
+  const day = Number(parts.find(part => part.type === "day")?.value);
+  return month === 12 && day >= 1 && day <= 29;
+}
