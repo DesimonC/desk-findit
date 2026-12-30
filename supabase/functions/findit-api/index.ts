@@ -1,4 +1,4 @@
-import { canSkipVoting, collectNestedStoragePaths, everyPlayerVoted, everyoneCompletedAllChallenges, findPlayerByName, playerCompletedAllChallenges, voteableChallengeIds } from "./game-logic.mjs";
+import { christmasPackAvailable, canSkipVoting, collectNestedStoragePaths, everyPlayerVoted, everyoneCompletedAllChallenges, findPlayerByName, playerCompletedAllChallenges, voteableChallengeIds } from "./game-logic.mjs";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -57,7 +57,7 @@ async function save(code:string,g:any,state:any){
  g.version=rows[0].version;
 }
 async function player(g:any,s:any,id:string,token:string){const p=s.players.find((x:any)=>x.playerId===id&&!x.blocked);if(!p)fail("SESSION_INVALID","This player session is no longer valid.");if(p.rejoinTokenHash&&(await hashRejoinToken(token))!==p.rejoinTokenHash)fail("SESSION_INVALID","This player session is no longer valid.");if(p.rejoinToken&&p.rejoinToken!==token)fail("SESSION_INVALID","This player session is no longer valid.");return p;}
-function gamePublic(g:any){const packId=String(g.snapshot?.packId||"CLASSIC");return {gameCode:g.game_code,status:g.status,challengeCount:g.challenge_count,endedEarly:g.ended_early,packId};}
+function gamePublic(g:any){const packId=String(g.snapshot?.packId||"CLASSIC");return {gameCode:g.game_code,status:g.status,challengeCount:g.challenge_count,endedEarly:g.ended_early,packId,christmasPackAvailable:christmasPackAvailable()};}
 function playerPublic(p:any){return {playerId:p.playerId,gameCode:p.gameCode,name:p.name,isHost:p.isHost};}
 function playerListPublic(p:any){return {name:p.name,isHost:p.isHost};}
 function playerPrivate(p:any,token:string){return {...playerPublic(p),rejoinToken:token};}
@@ -163,7 +163,7 @@ async function cleanupExpiredGames(){
 
 async function action(a:string,d:any){
  if(a==="cleanupExpiredGames")return await cleanupExpiredGames();
- if(a==="health")return {version:"3.0.4",hostDropoutControls:true,challengePacks:true,inactivityExpiryHours:24,status:"ok",provider:"supabase",selfVoteRule:"half-rounded-down",photoScreening:VISION_API_KEY?"configured":"not-configured"};
+ if(a==="health")return {version:"3.0.4",hostDropoutControls:true,challengePacks:true,christmasPackAvailable:christmasPackAvailable(),inactivityExpiryHours:24,status:"ok",provider:"supabase",selfVoteRule:"half-rounded-down",photoScreening:VISION_API_KEY?"configured":"not-configured"};
  if(a==="getLatestWinner"){
   const rows=await db("findit_winners?select=game_code,winner_name,record_type,played_at&record_type=eq.OVERALL&order=played_at.desc&limit=1");
   return rows?.length?{hasWinner:true,gameCode:rows[0].game_code,winnerName:rows[0].winner_name,photoUrl:""}:{hasWinner:false};
@@ -178,7 +178,7 @@ async function action(a:string,d:any){
   let gc="",inserted=null;
   for(let i=0;i<30&&!inserted;i++){gc=Array.from(crypto.getRandomValues(new Uint8Array(4)),x=>"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[x%32]).join("");const pid=newId("P"),token=newRejoinToken(),tokenHash=await hashRejoinToken(token);const shuffled=[...catalog].sort(()=>Math.random()-.5).slice(0,n).map((c:any,i:number)=>({...c,challengeId:c.challenge_id,challengeNumber:i+1}));const state={packId:"CLASSIC",players:[{playerId:pid,gameCode:gc,name,isHost:true,rejoinTokenHash:tokenHash}],challenges:shuffled,entries:[],votes:[],reports:[]};try{await db("findit_games",{method:"POST",body:JSON.stringify({game_code:gc,host_player_id:pid,status:"WAITING",challenge_count:n,snapshot:state})});inserted={state,pid,token};}catch(e){if(!String(e).includes("23505"))throw e;}}
   if(!inserted)fail("CODE_GENERATION_FAILED","Could not generate a unique game code.");
-  return {game:{gameCode:gc,status:"WAITING",challengeCount:n,endedEarly:false,packId:"CLASSIC"},player:playerPrivate(inserted.state.players[0],inserted.token)};
+  return {game:{gameCode:gc,status:"WAITING",challengeCount:n,endedEarly:false,packId:"CLASSIC",christmasPackAvailable:christmasPackAvailable()},player:playerPrivate(inserted.state.players[0],inserted.token)};
  }
  const {row:g,state:s}=await load(code);
  if(a==="joinGame"){
@@ -205,12 +205,13 @@ async function action(a:string,d:any){
   if(g.status!=="WAITING")fail("INVALID_GAME_STATE","The challenge pack can only be changed before the game starts.");
   const packId=String(d.packId||"").trim().toUpperCase(),allowed=["CLASSIC","HALLOWEEN","CHRISTMAS","AT_WORK","OUTDOORS"];
   if(!allowed.includes(packId))fail("INVALID_PACK","Choose Classic, Halloween, Christmas, At Work, or Outdoors.");
+  if(packId==="CHRISTMAS"&&!christmasPackAvailable())fail("PACK_OUT_OF_SEASON","Christmas is available annually from 1 to 29 December (UK time). Choose another pack.");
   const catalog=await db("findit_challenges?active=eq.true&pack_id=eq."+enc(packId)+"&select=challenge_id,name,description");
   if(catalog.length<Number(g.challenge_count))fail("PACK_NOT_READY","This pack does not have enough active challenges for this game yet.");
   s.packId=packId;s.challenges=[...catalog].sort(()=>Math.random()-.5).slice(0,Number(g.challenge_count)).map((c:any,i:number)=>({...c,challengeId:c.challenge_id,challengeNumber:i+1}));
   await save(code,g,s);return {packId,challengeCount:s.challenges.length};
  }
- if(a==="startGame"){if(pid!==g.host_player_id)fail("HOST_ONLY","Only the host can start the game.");if(g.status!=="WAITING")fail("INVALID_GAME_STATE","The game cannot be started now.");g.status="PLAYING";await save(code,g,s);return {status:g.status};}
+ if(a==="startGame"){if(pid!==g.host_player_id)fail("HOST_ONLY","Only the host can start the game.");if(g.status!=="WAITING")fail("INVALID_GAME_STATE","The game cannot be started now.");if(s.packId==="CHRISTMAS"&&!christmasPackAvailable())fail("PACK_OUT_OF_SEASON","Christmas is available annually from 1 to 29 December (UK time). Choose another pack.");g.status="PLAYING";await save(code,g,s);return {status:g.status};}
  if(a==="getChallenges"){
   if(g.status!=="PLAYING")fail("INVALID_GAME_STATE","Challenges are only available while the game is playing.");
   const challenges=s.challenges.map((c:any)=>({...c,status:s.entries.find((e:any)=>e.playerId===pid&&e.challengeId===c.challengeId)?.status||"OPEN"}));
