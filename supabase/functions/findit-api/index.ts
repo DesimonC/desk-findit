@@ -203,8 +203,8 @@ async function action(a:string,d:any){
  if(a==="selectChallengePack"){
   if(pid!==g.host_player_id)fail("HOST_ONLY","Only the host can choose the challenge pack.");
   if(g.status!=="WAITING")fail("INVALID_GAME_STATE","The challenge pack can only be changed before the game starts.");
-  const packId=String(d.packId||"").trim().toUpperCase(),allowed=["CLASSIC","HALLOWEEN","CHRISTMAS","AT_WORK"];
-  if(!allowed.includes(packId))fail("INVALID_PACK","Choose Classic, Halloween, Christmas, or At Work.");
+  const packId=String(d.packId||"").trim().toUpperCase(),allowed=["CLASSIC","HALLOWEEN","CHRISTMAS","AT_WORK","OUTDOORS"];
+  if(!allowed.includes(packId))fail("INVALID_PACK","Choose Classic, Halloween, Christmas, At Work, or Outdoors.");
   const catalog=await db("findit_challenges?active=eq.true&pack_id=eq."+enc(packId)+"&select=challenge_id,name,description");
   if(catalog.length<Number(g.challenge_count))fail("PACK_NOT_READY","This pack does not have enough active challenges for this game yet.");
   s.packId=packId;s.challenges=[...catalog].sort(()=>Math.random()-.5).slice(0,Number(g.challenge_count)).map((c:any,i:number)=>({...c,challengeId:c.challenge_id,challengeNumber:i+1}));
