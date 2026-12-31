@@ -170,6 +170,7 @@ async function action(a:string,d:any){
  }
  const code=norm(d.gameCode);
  if(a==="createGame"){
+  if(d.hostConfirmed18Plus!==true)fail("ADULT_HOST_REQUIRED","Hosts must be 18 or older. Reload Find It! and confirm the hosting conditions.");
   const name=String(d.hostName||"").trim(),n=Number(d.challengeCount);
   if(!name)fail("HOST_NAME_REQUIRED","Host name is required.");
   if(!Number.isInteger(n)||n<1||n>10)fail("INVALID_CHALLENGE_COUNT","Challenge count must be from 1 to 10.");
