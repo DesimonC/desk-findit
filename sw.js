@@ -1,4 +1,4 @@
-const CACHE_NAME = "find-it-shell-play-host-1";
+const CACHE_NAME = "find-it-shell-play-remember-1";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -7,7 +7,7 @@ const APP_SHELL = [
   "/js/session.js",
   "/js/invitations.js",
   "/js/api.js?v=play-host-1",
-  "/js/app.js?v=play-host-1",
+  "/js/app.js?v=play-remember-1",
   "/js/game.js?v=play-host-1",
   "/js/challenges.js?v=host-controls-1",
   "/js/photos.js",

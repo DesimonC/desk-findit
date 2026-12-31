@@ -67,7 +67,40 @@
  applyInviteMode();
  await agreement;stopPolling();state.polling=false;clearRetryIndicator();state.game=null;state.localActivity=null;showBrandLoading();const invitedCode=window.FindItInvitations?FindItInvitations.readJoinCode(window.location.href):"",inviteToken=window.FindItInvitations?FindItInvitations.readRejoinToken(window.location.href):"",saved=FindItSession.get();if(inviteToken&&invitedCode){state.session=null;navigate("splashScreen");try{const data=await FindItAPI.post("joinGame",{gameCode:invitedCode,rejoinToken:inviteToken});if(data.blocked){const message=document.getElementById("joinMessage");if(message)message.textContent=data.notice||"You have been blocked from this game by the host.";return;}const p=data.player;state.session=FindItSession.set({gameCode:data.game.gameCode,playerId:p.playerId,playerName:p.name,rejoinToken:p.rejoinToken,isHost:p.isHost===true});if(data.notice)showSafetyNotice(data.notice);await pollNow();if(FindItSession.valid(state.session))startPolling();return;}catch(error){const message=document.getElementById("joinMessage");if(message)message.textContent=error.message||"This rejoin link could not be used.";return;}}if(saved&&(!saved.isHost||FindItAPI.canHost())&&FindItSession.valid(saved)&&(!invitedCode||saved.gameCode===invitedCode)){state.session=saved;await pollNow();if(FindItSession.valid(state.session))startPolling();return;}state.session=null;navigate("splashScreen");if(invitedCode){const codeInput=document.getElementById("joinGameCodeInput");if(codeInput)codeInput.value=invitedCode;const message=document.getElementById("joinMessage");if(message)message.textContent="Game invite loaded. Enter a name to join if the game is still waiting, or open your personal rejoin link to return.";}}
  function requirePhotoAgreement(){const checkbox=document.getElementById("photoTermsAccepted");if(checkbox.checked)return Promise.resolve();return new Promise(resolve=>{checkbox.addEventListener("change",function accepted(){if(!checkbox.checked)return;checkbox.removeEventListener("change",accepted);resolve();});});}
- document.addEventListener("DOMContentLoaded",()=>{applyInviteMode();const checkbox=document.getElementById("photoTermsAccepted");const update=()=>{document.getElementById("hostButton").disabled=!checkbox.checked;document.getElementById("joinButton").disabled=!checkbox.checked;};checkbox.addEventListener("change",update);update();showBrandLoading();});
+ function setupPhotoAgreement(){
+  const checkbox=document.getElementById("photoTermsAccepted");
+  const hint=document.getElementById("termsMessage");
+  const key="findit.photoAgreement";
+  // Detect edits to the displayed rules without storing names, dates or game data.
+  const rules=[document.getElementById("childPrivacy").parentElement,
+    document.getElementById("photoTerms"),checkbox.parentElement]
+    .map(el=>el.textContent.replace(/\s+/g," ").trim()).join("\n");
+  let checksum=2166136261;
+  for(let i=0;i<rules.length;i++)checksum=Math.imul(checksum^rules.charCodeAt(i),16777619);
+  const version="v1-"+(checksum>>>0).toString(16);
+  const initialHint=hint.textContent;
+  function update(saved){
+   document.getElementById("hostButton").disabled=!checkbox.checked;
+   document.getElementById("joinButton").disabled=!checkbox.checked;
+   hint.textContent=checkbox.checked
+    ? (saved?"Agreement remembered in this browser. Untick to forget it.":"Agreed for this visit only. This browser could not save your choice.")
+    : initialHint;
+  }
+  checkbox.checked=false;
+  try { checkbox.checked=localStorage.getItem(key)===version; } catch {}
+  update(checkbox.checked);
+  checkbox.addEventListener("change",()=>{
+   try {
+    if(checkbox.checked)localStorage.setItem(key,version);
+    else localStorage.removeItem(key);
+    update(true);
+   } catch {
+    update(false);
+    if(!checkbox.checked)hint.textContent="Could not remove the saved agreement. Clear site data to forget it.";
+   }
+  });
+ }
+ document.addEventListener("DOMContentLoaded",()=>{applyInviteMode();setupPhotoAgreement();showBrandLoading();});
  window.FindItApp={state,navigate,showMessage,renderLobbyPack,setSession(session){state.session=FindItSession.set(session);state.game=null;state.localActivity=null;clearRetryIndicator();startPolling();},clearSession(){stopPolling();state.polling=false;clearRetryIndicator();FindItSession.clear();state.session=null;state.game=null;state.localActivity=null;navigate("splashScreen");showBrandLoading();},pollNow,startPolling,ensurePolling,stopPolling,restore,closeGameEarly};
  document.addEventListener("DOMContentLoaded",restore);
 })();
