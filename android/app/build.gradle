@@ -21,11 +21,11 @@ plugins {
 }
 
 def twaManifest = [
-    applicationId: 'com.deskapps.findit',
+    applicationId: 'findit.deskapps',
     hostName: 'find-it2.netlify.app', // The domain being opened in the TWA.
     launchUrl: '/', // The start path for the TWA. Must be relative to the domain.
-    name: 'Find It! by DesK Apps', // The application name.
-    launcherName: 'Find It!', // The name shown on the Android Launcher.
+    name: 'Find it!', // The application name.
+    launcherName: 'Find it!', // The name shown on the Android Launcher.
     themeColor: '#111111', // The color used for the status bar.
     themeColorDark: '#111111', // The color used for the dark status bar.
     navigationColor: '#111111', // The color used for the navigation bar.
@@ -52,13 +52,13 @@ def twaManifest = [
 
 android {
     compileSdkVersion 36
-    namespace "com.deskapps.findit"
+    namespace "findit.deskapps"
     defaultConfig {
-        applicationId "com.deskapps.findit"
+        applicationId "findit.deskapps"
         minSdkVersion 24
         targetSdkVersion 36
-        versionCode 1
-        versionName "1.0.0"
+        versionCode 3
+        versionName "2.0.0"
 
         // The name for the application
         resValue "string", "appName", twaManifest.name

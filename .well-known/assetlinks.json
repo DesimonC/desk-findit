@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "findit.deskapps",
+      "sha256_cert_fingerprints": [
+        "49:13:1B:ED:A0:B1:A1:F7:03:6F:86:23:55:31:4B:C0:5C:CA:B2:6E:23:D5:73:64:BB:8C:4D:5D:64:29:E3:7D"
+      ]
+    }
+  }
+]

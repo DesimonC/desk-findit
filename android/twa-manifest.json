@@ -1,8 +1,8 @@
 {
-  "packageId": "com.deskapps.findit",
+  "packageId": "findit.deskapps",
   "host": "find-it2.netlify.app",
-  "name": "Find It! by DesK Apps",
-  "launcherName": "Find It!",
+  "name": "Find it!",
+  "launcherName": "Find it!",
   "display": "standalone",
   "orientation": "any",
   "themeColor": "#111111",
@@ -21,11 +21,16 @@
     "path": "./android-keystore.jks",
     "alias": "findit-upload"
   },
-  "appVersion": "1.0.0",
-  "appVersionCode": 1,
+  "appVersion": "2.0.0",
+  "appVersionCode": 3,
   "minSdkVersion": 24,
   "webManifestUrl": "https://find-it2.netlify.app/manifest.webmanifest",
-  "fingerprints": [],
+  "fingerprints": [
+    {
+      "name": "Google Play app signing",
+      "value": "49:13:1B:ED:A0:B1:A1:F7:03:6F:86:23:55:31:4B:C0:5C:CA:B2:6E:23:D5:73:64:BB:8C:4D:5D:64:29:E3:7D"
+    }
+  ],
   "shortcuts": [],
   "features": {},
   "generatorApp": "bubblewrap-cli"

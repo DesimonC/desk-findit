@@ -1,4 +1,4 @@
-package com.deskapps.findit;
+package findit.deskapps;
 
 
 
