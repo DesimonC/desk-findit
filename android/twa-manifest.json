@@ -1,0 +1,32 @@
+{
+  "packageId": "com.deskapps.findit",
+  "host": "find-it2.netlify.app",
+  "name": "Find It! by DesK Apps",
+  "launcherName": "Find It!",
+  "display": "standalone",
+  "orientation": "any",
+  "themeColor": "#111111",
+  "themeColorDark": "#111111",
+  "navigationColor": "#111111",
+  "navigationColorDark": "#111111",
+  "navigationDividerColor": "#111111",
+  "navigationDividerColorDark": "#111111",
+  "backgroundColor": "#111111",
+  "enableNotifications": false,
+  "enableSiteSettingsShortcut": true,
+  "startUrl": "/",
+  "iconUrl": "https://find-it2.netlify.app/file_000000007b7482439f203e4e18c18fa5.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android-keystore.jks",
+    "alias": "findit-upload"
+  },
+  "appVersion": "1.0.0",
+  "appVersionCode": 1,
+  "minSdkVersion": 24,
+  "webManifestUrl": "https://find-it2.netlify.app/manifest.webmanifest",
+  "fingerprints": [],
+  "shortcuts": [],
+  "features": {},
+  "generatorApp": "bubblewrap-cli"
+}
