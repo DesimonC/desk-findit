@@ -1,0 +1,6 @@
+/.bubblewrap-sdk/
+/.gradle/
+/app/build/
+/android-keystore.jks
+/app-release-bundle.aab
+/app-release-signed.apk
