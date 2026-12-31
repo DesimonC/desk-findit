@@ -1,10 +1,11 @@
+import { requireHostPass, verifyInstall } from "./host-access.ts";
 import { christmasPackAvailable, halloweenPackAvailable, canSkipVoting, collectNestedStoragePaths, everyPlayerVoted, everyoneCompletedAllChallenges, findPlayerByName, playerCompletedAllChallenges, voteableChallengeIds } from "./game-logic.mjs";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const VISION_API_KEY = Deno.env.get("GOOGLE_CLOUD_VISION_API_KEY") || "";
 const BUCKET = "findit-game-photos";
-const cors = {"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info, x-findit-rejoin-token","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Content-Type":"application/json"};
+const cors = {"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type, x-client-info, x-findit-rejoin-token, x-findit-host-pass","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Content-Type":"application/json"};
 const enc = (s:string)=>encodeURIComponent(s);
 function out(data:unknown,status=200){return new Response(JSON.stringify(data),{status,headers:cors});}
 function fail(code:string,message:string):never{throw Object.assign(new Error(message),{code});}
@@ -161,7 +162,8 @@ async function cleanupExpiredGames(){
  return {cleaned,failed};
 }
 
-async function action(a:string,d:any){
+async function action(a:string,d:any,hostPass:string){
+ if(a==="verifyInstall")return await verifyInstall(d.token);
  if(a==="cleanupExpiredGames")return await cleanupExpiredGames();
  if(a==="health")return {version:"3.0.4",hostDropoutControls:true,challengePacks:true,christmasPackAvailable:christmasPackAvailable(),halloweenPackAvailable:halloweenPackAvailable(),inactivityExpiryHours:24,status:"ok",provider:"supabase",selfVoteRule:"half-rounded-down",photoScreening:VISION_API_KEY?"configured":"not-configured"};
  if(a==="getLatestWinner"){
@@ -170,6 +172,7 @@ async function action(a:string,d:any){
  }
  const code=norm(d.gameCode);
  if(a==="createGame"){
+  await requireHostPass(hostPass);
   const name=String(d.hostName||"").trim(),n=Number(d.challengeCount);
   if(!name)fail("HOST_NAME_REQUIRED","Host name is required.");
   if(!Number.isInteger(n)||n<1||n>10)fail("INVALID_CHALLENGE_COUNT","Challenge count must be from 1 to 10.");
@@ -183,13 +186,14 @@ async function action(a:string,d:any){
  const {row:g,state:s}=await load(code);
  if(a==="joinGame"){
   const token=String(d.rejoinToken||"");
-  if(token){const tokenHash=await hashRejoinToken(token),returning=s.players.find((p:any)=>p.rejoinTokenHash===tokenHash||p.rejoinToken===token);if(!returning)fail("REJOIN_LINK_INVALID","This personal rejoin link is not valid for this game.");if(returning.blocked)return {blocked:true,notice:returning.notice?.text||"You have been blocked from this game by the host."};return {game:gamePublic(g),player:playerPrivate(returning,token),reused:true,notice:returning.notice||null};}
+  if(token){const tokenHash=await hashRejoinToken(token),returning=s.players.find((p:any)=>p.rejoinTokenHash===tokenHash||p.rejoinToken===token);if(!returning)fail("REJOIN_LINK_INVALID","This personal rejoin link is not valid for this game.");if(returning.playerId===g.host_player_id || returning.isHost)await requireHostPass(hostPass);if(returning.blocked)return {blocked:true,notice:returning.notice?.text||"You have been blocked from this game by the host."};return {game:gamePublic(g),player:playerPrivate(returning,token),reused:true,notice:returning.notice||null};}
   const name=String(d.playerName||"").trim();if(!name)fail("PLAYER_NAME_REQUIRED","Your name is required.");if(name.length>30)fail("PLAYER_NAME_TOO_LONG","Your name must be 30 characters or fewer.");
   const duplicate=findPlayerByName(s.players,name);if(duplicate){if(duplicate.blocked)fail("PLAYER_BLOCKED","You have been blocked from this game by the host.");fail("REJOIN_LINK_REQUIRED","That name is already in this game. Use your personal rejoin link to return.");}
   if(g.status!=="WAITING")fail("GAME_ALREADY_STARTED","This game has already started. New players cannot join now; returning players need their personal rejoin link.");
   const newToken=newRejoinToken(),p={playerId:newId("P"),gameCode:code,name,isHost:false,rejoinTokenHash:await hashRejoinToken(newToken)};s.players.push(p);await save(code,g,s);return {game:gamePublic(g),player:playerPrivate(p,newToken),reused:false};
  }
  const pid=String(d.playerId||""),candidate=s.players.find((p:any)=>p.playerId===pid);if(a==="getGameState"&&candidate?.blocked){const supplied=String(d.rejoinToken||"");if(candidate.rejoinTokenHash&&(await hashRejoinToken(supplied))!==candidate.rejoinTokenHash)fail("SESSION_INVALID","This player session is no longer valid.");if(candidate.rejoinToken&&candidate.rejoinToken!==supplied)fail("SESSION_INVALID","This player session is no longer valid.");return {blocked:true,notice:candidate.notice?.text||"You have been blocked from this game by the host."};}const me=await player(g,s,pid,String(d.rejoinToken||""));
+ if(pid===g.host_player_id || me.isHost)await requireHostPass(hostPass);
  if(a==="closeGameEarly"){
   if(pid!==g.host_player_id)fail("HOST_ONLY","Only the host can end the game.");
   if(d.confirmed!==true)fail("CONFIRM_REQUIRED","Confirm that the game and all its photos will be deleted.");
@@ -376,7 +380,7 @@ Deno.serve(async (req:Request)=>{
   else{d=await req.json();a=a||d.action;}
   const sessionToken=req.headers.get("x-findit-rejoin-token");if(sessionToken&&!d.rejoinToken)d.rejoinToken=sessionToken;
   if(!a)fail("ACTION_REQUIRED","API action is required.");
-  if(["selectChallengePack","closeGameEarly","startVoting","rejectReviewPhoto","finishGame"].includes(a)&&req.method!=="POST")fail("METHOD_NOT_ALLOWED","Use POST for this game action.");
-  return out({ok:true,data:await action(a,d)});
+  if(["verifyInstall","createGame","selectChallengePack","closeGameEarly","startVoting","rejectReviewPhoto","finishGame"].includes(a)&&req.method!=="POST")fail("METHOD_NOT_ALLOWED","Use POST for this game action.");
+  return out({ok:true,data:await action(a,d,req.headers.get("x-findit-host-pass")||"")});
  }catch(e:any){return out({ok:false,error:{code:e.code||"SERVER_ERROR",message:e.message||String(e)}},400);}
 });
