@@ -1,4 +1,4 @@
-const CACHE_NAME = "find-it-shell-family-1";
+const CACHE_NAME = "find-it-shell-remember-1";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -7,7 +7,7 @@ const APP_SHELL = [
   "/js/session.js",
   "/js/invitations.js",
   "/js/api.js",
-  "/js/app.js?v=seasonal-packs-2",
+  "/js/app.js?v=remember-1",
   "/js/game.js?v=family-1",
   "/js/challenges.js?v=host-controls-1",
   "/js/photos.js",
